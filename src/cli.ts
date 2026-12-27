@@ -177,7 +177,8 @@ export function createProgram(): Command {
     .action(() => {
       for (const name of listProfiles()) {
         const resolved = resolveProfile(name);
-        console.log(`${name.padEnd(12)} ${resolved.description}  [${resolved.chain.join(' -> ')}]`);
+        const source = resolved.userDefined ? ' [user]' : '';
+        console.log(`${name.padEnd(12)} ${resolved.description}${source}  [${resolved.chain.join(' -> ')}]`);
       }
     });
   profileCmd

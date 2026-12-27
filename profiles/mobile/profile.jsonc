@@ -1,0 +1,17 @@
+{
+  "name": "mobile",
+  "description": "Mobile apps: device, permissions, and release conventions",
+  "extends": ["web"],
+  "files": [
+    {
+      "source": "files/AGENTS-mobile.md",
+      "target": "AGENTS.md",
+      "strategy": "append-markers"
+    },
+    {
+      "source": "files/gitignore-mobile.txt",
+      "target": ".gitignore",
+      "strategy": "append-markers"
+    }
+  ]
+}

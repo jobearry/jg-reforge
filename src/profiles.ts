@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse, printParseErrorCode, type ParseError } from 'jsonc-parser';
@@ -6,19 +7,30 @@ import { HARNESSES, type Harness, type ProfileManifest, type ResolvedRule } from
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-/** profiles/ lives at the package root, next to src/ and dist/. */
+/** Built-in profiles live at the package root, next to src/ and dist/. */
 export function profilesDir(): string {
   return path.resolve(here, '..', 'profiles');
 }
 
+/** User-defined profiles override nothing built-in but can extend any profile. */
+export function userProfilesDir(): string {
+  return process.env.JG_REFORGE_PROFILES_DIR || path.join(os.homedir(), '.config', 'jg-reforge', 'profiles');
+}
+
+function profileRoots(): string[] {
+  return [...new Set([profilesDir(), userProfilesDir()])].filter((dir) => fs.existsSync(dir));
+}
+
 export function listProfiles(): string[] {
-  const root = profilesDir();
-  if (!fs.existsSync(root)) return [];
-  return fs
-    .readdirSync(root, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && fs.existsSync(path.join(root, entry.name, 'profile.jsonc')))
-    .map((entry) => entry.name)
-    .sort();
+  const names = new Set<string>();
+  for (const root of profileRoots()) {
+    for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+      if (entry.isDirectory() && fs.existsSync(path.join(root, entry.name, 'profile.jsonc'))) {
+        names.add(entry.name);
+      }
+    }
+  }
+  return [...names].sort();
 }
 
 function parseJsonc<T>(text: string, label: string): T {
@@ -31,23 +43,25 @@ function parseJsonc<T>(text: string, label: string): T {
   return value as T;
 }
 
-function loadManifest(name: string): { manifest: ProfileManifest; dir: string } {
-  const dir = path.join(profilesDir(), name);
-  const manifestPath = path.join(dir, 'profile.jsonc');
-  if (!fs.existsSync(manifestPath)) {
-    throw new Error(`Unknown profile "${name}". Available: ${listProfiles().join(', ') || '(none)'}`);
+function loadManifest(name: string): { manifest: ProfileManifest; dir: string; userDefined: boolean } {
+  const userRoot = path.resolve(userProfilesDir());
+  for (const root of profileRoots()) {
+    const dir = path.join(root, name);
+    const manifestPath = path.join(dir, 'profile.jsonc');
+    if (!fs.existsSync(manifestPath)) continue;
+    const manifest = parseJsonc<ProfileManifest>(fs.readFileSync(manifestPath, 'utf8'), manifestPath);
+    if (!manifest || typeof manifest !== 'object') {
+      throw new Error(`Profile "${name}" must contain a JSONC object`);
+    }
+    if (!Array.isArray(manifest.files)) {
+      throw new Error(`Profile "${name}" is missing a "files" array`);
+    }
+    if (manifest.harnesses) {
+      for (const h of manifest.harnesses) assertHarness(h, name);
+    }
+    return { manifest: { ...manifest, name: manifest.name ?? name }, dir, userDefined: root === userRoot };
   }
-  const manifest = parseJsonc<ProfileManifest>(fs.readFileSync(manifestPath, 'utf8'), manifestPath);
-  if (!manifest || typeof manifest !== 'object') {
-    throw new Error(`Profile "${name}" must contain a JSONC object`);
-  }
-  if (!Array.isArray(manifest.files)) {
-    throw new Error(`Profile "${name}" is missing a "files" array`);
-  }
-  if (manifest.harnesses) {
-    for (const h of manifest.harnesses) assertHarness(h, name);
-  }
-  return { manifest: { ...manifest, name: manifest.name ?? name }, dir };
+  throw new Error(`Unknown profile "${name}". Available: ${listProfiles().join(', ') || '(none)'}`);
 }
 
 function assertHarness(value: string, profile: string): asserts value is Harness {
@@ -62,11 +76,13 @@ export interface ResolvedProfile {
   harnesses: Harness[];
   rules: ResolvedRule[];
   chain: string[];
+  /** True when the leaf profile was loaded from the user profiles directory. */
+  userDefined: boolean;
 }
 
 /** Resolve a profile and its `extends` chain, base layer first, child overrides last. */
 export function resolveProfile(name: string): ResolvedProfile {
-  const layers: Array<{ manifest: ProfileManifest; dir: string }> = [];
+  const layers: Array<{ manifest: ProfileManifest; dir: string; userDefined: boolean }> = [];
 
   const visit = (current: string, stack: string[]) => {
     if (stack.includes(current)) {
@@ -102,11 +118,13 @@ export function resolveProfile(name: string): ResolvedProfile {
     }
   }
 
+  const leaf = layers[layers.length - 1];
   return {
     name,
     description,
     harnesses,
     rules,
     chain: layers.map((layer) => layer.manifest.name),
+    userDefined: leaf.userDefined,
   };
 }

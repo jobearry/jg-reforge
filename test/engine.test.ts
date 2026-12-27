@@ -17,12 +17,14 @@ afterEach(() => {
 });
 
 describe('profiles', () => {
-  it('lists base and web and resolves inheritance', () => {
-    expect(listProfiles()).toEqual(['base', 'web']);
+  it('lists built-in profiles and resolves inheritance', () => {
+    expect(listProfiles()).toEqual(['base', 'desktop', 'mobile', 'web']);
     const web = resolveProfile('web');
     expect(web.chain).toEqual(['base', 'web']);
     expect(web.rules.some((r) => r.target === 'AGENTS.md')).toBe(true);
     expect(web.rules.some((r) => r.target === '.opencode/skills/web-conventions/SKILL.md')).toBe(true);
+    expect(resolveProfile('desktop').chain).toEqual(['base', 'web', 'desktop']);
+    expect(resolveProfile('mobile').chain).toEqual(['base', 'web', 'mobile']);
   });
 });
 
@@ -81,6 +83,18 @@ describe('plan/apply engine', () => {
 
     // Re-running web is a no-op.
     expect(buildPlan({ cwd: tmp, profile: 'web', harnesses: ['zed', 'opencode'] }).actions.every((a) => a.status === 'unchanged')).toBe(true);
+  });
+
+  it('layers desktop and mobile on top of web with their own managed blocks', () => {
+    for (const profile of ['desktop', 'mobile'] as const) {
+      const plan = buildPlan({ cwd: tmp, profile, harnesses: ['zed', 'opencode'] });
+      expect(applyPlan(plan).rolledBack).toBe(false);
+      const agents = fs.readFileSync(path.join(tmp, 'AGENTS.md'), 'utf8');
+      const gitignore = fs.readFileSync(path.join(tmp, '.gitignore'), 'utf8');
+      expect(agents).toContain(`<!-- jg-reforge:begin:${profile} -->`);
+      expect(gitignore).toContain(`# jg-reforge:begin:${profile}`);
+      expect(buildPlan({ cwd: tmp, profile, harnesses: ['zed', 'opencode'] }).actions.every((a) => a.status === 'unchanged')).toBe(true);
+    }
   });
 
   it('filters files by harness selection', () => {

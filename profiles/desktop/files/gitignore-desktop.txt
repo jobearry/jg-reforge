@@ -1,0 +1,8 @@
+*.dmg
+*.AppImage
+*.deb
+*.rpm
+*.msi
+*.exe
+dist-electron/
+release/

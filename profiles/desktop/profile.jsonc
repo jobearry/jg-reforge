@@ -1,0 +1,17 @@
+{
+  "name": "desktop",
+  "description": "Desktop apps: native/OS integration, packaging, and window conventions",
+  "extends": ["web"],
+  "files": [
+    {
+      "source": "files/AGENTS-desktop.md",
+      "target": "AGENTS.md",
+      "strategy": "append-markers"
+    },
+    {
+      "source": "files/gitignore-desktop.txt",
+      "target": ".gitignore",
+      "strategy": "append-markers"
+    }
+  ]
+}
