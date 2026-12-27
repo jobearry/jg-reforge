@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "description": "AI harness bootstrapper for Zed + OpenCode",
   "type": "module",
+  "license": "MIT",
   "bin": {
     "jg-reforge": "./dist/index.js"
   },
