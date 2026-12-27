@@ -12,7 +12,35 @@ npm run build && npm start -- <args>   # compile to dist/ and run node dist/inde
 npm run doctor                     # shorthand for `node dist/index.js doctor`
 ```
 
-If installed as a package, the binary is `jg-reforge` (`--version` prints the version from `package.json`).
+### Making `jg-reforge` available everywhere (no npm publishing)
+
+From the repo root, run once:
+
+```sh
+npm link          # runs `prepare` → builds dist/, symlinks `jg-reforge` onto your global npm bin
+```
+
+Then use `jg-reforge` from **any directory** on this machine:
+
+```sh
+jg-reforge --version
+jg-reforge --profile web --dry-run
+jg-reforge --profile web
+jg-reforge doctor
+```
+
+Because it's a symlink to this checkout, edits here take effect immediately (after `npm run build` if you changed source). To remove the global command later: `npm unlink -g jg-reforge` (run from outside the repo, or `cd` elsewhere first).
+
+Other ways to get the same binary without publishing:
+
+```sh
+npm pack                                  # produces jg-reforge-0.1.0.tgz
+npx -y ./jg-reforge-0.1.0.tgz --profile web
+npm install -g ./jg-reforge-0.1.0.tgz     # standalone global install from the tarball
+npx -y github:jobearry/jg-reforge --profile web   # after pushing (runs `prepare` on install)
+```
+
+`--version` prints the version from `package.json`.
 
 ## 2. Commands and flags
 

@@ -15,7 +15,7 @@ jg-reforge doctor                         # check tools, profile state, and Zed/
 jg-reforge doctor --harnesses zed          # limit checks to one harness
 ```
 
-Run with `npm run dev -- ...` during development, or `npm run build && npm start -- ...`.
+Run with `npm run dev -- ...` during development, or `npm run build && npm start -- ...`. To use `jg-reforge` from any directory on your machine without publishing, run `npm link` once in this repo.
 
 See [USAGE.md](USAGE.md) for the full guide: workflows, flags, merge/conflict behavior, `doctor`, and custom profiles.
 
