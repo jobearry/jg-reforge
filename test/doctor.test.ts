@@ -8,17 +8,28 @@ import { PKG_VERSION } from '../src/version.js';
 
 let tmp: string;
 let home: string;
+let bin: string;
+let originalPath: string | undefined;
 
 const writeState = (content: string) => fs.writeFileSync(path.join(tmp, '.jg-reforge.json'), content, 'utf8');
 
 beforeEach(() => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jg-reforge-doctor-'));
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'jg-reforge-home-'));
+  bin = fs.mkdtempSync(path.join(os.tmpdir(), 'jg-reforge-bin-'));
+  const fakeOpencode = path.join(bin, 'opencode');
+  fs.writeFileSync(fakeOpencode, '#!/bin/sh\nexit 0\n', 'utf8');
+  fs.chmodSync(fakeOpencode, 0o755);
+  originalPath = process.env.PATH;
+  process.env.PATH = `${bin}:${originalPath ?? ''}`;
 });
 
 afterEach(() => {
+  if (originalPath === undefined) delete process.env.PATH;
+  else process.env.PATH = originalPath;
   fs.rmSync(tmp, { recursive: true, force: true });
   fs.rmSync(home, { recursive: true, force: true });
+  fs.rmSync(bin, { recursive: true, force: true });
 });
 
 describe('doctor', () => {
