@@ -9,11 +9,9 @@ import { runDoctor } from './doctor.js';
 import { mergeJsoncPreserving } from './merge.js';
 import { listProfiles, resolveProfile } from './profiles.js';
 import { HARNESSES, type Harness } from './types.js';
+import { PKG_VERSION } from './version.js';
 
 const STATE_FILE = '.jg-reforge.json';
-const PKG_VERSION = (
-  JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }
-).version;
 
 interface InitFlags {
   profile?: string;

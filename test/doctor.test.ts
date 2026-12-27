@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { applyPlan, buildPlan } from '../src/engine.js';
 import { runDoctor } from '../src/doctor.js';
+import { PKG_VERSION } from '../src/version.js';
 
 let tmp: string;
 let home: string;
@@ -68,6 +69,16 @@ describe('doctor', () => {
     fs.writeFileSync(path.join(tmp, 'package.json'), JSON.stringify({ scripts: { test: 'vitest run' } }));
     const results = runDoctor(tmp, ['zed'], home);
     expect(results.some((r) => r.level === 'warn' && r.message.includes('missing scripts (typecheck, build)'))).toBe(true);
+  });
+
+  it('warns on version drift and harness/state inconsistencies', () => {
+    applyPlan(buildPlan({ cwd: tmp, profile: 'base', harnesses: ['zed', 'opencode'] }));
+    writeState(`{ "profile": "base", "harnesses": ["opencode"], "version": "0.0.1" }\n`);
+
+    const results = runDoctor(tmp, ['opencode'], home);
+    expect(results.some((r) => r.level === 'warn' && r.message.includes(`version 0.0.1 differs from installed ${PKG_VERSION}`))).toBe(true);
+    expect(results.some((r) => r.level === 'warn' && r.message.includes('state excludes "zed" but .zed/settings.json exist'))).toBe(true);
+    expect(results.some((r) => r.level === 'error')).toBe(false);
   });
 
   it('respects harness filtering and detects Zed/OpenCode ACP integration', () => {

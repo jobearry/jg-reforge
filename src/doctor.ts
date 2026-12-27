@@ -6,6 +6,7 @@ import { parse, printParseErrorCode, type ParseError } from 'jsonc-parser';
 import { managedMarkers } from './merge.js';
 import { listProfiles, resolveProfile, type ResolvedProfile } from './profiles.js';
 import { HARNESSES, type CheckResult, type Harness } from './types.js';
+import { PKG_VERSION } from './version.js';
 
 const STATE_FILE = '.jg-reforge.json';
 const RECOMMENDED_SCRIPTS = ['typecheck', 'test', 'build'] as const;
@@ -35,6 +36,7 @@ interface StateInfo {
   results: CheckResult[];
   profile?: ResolvedProfile;
   harnesses?: Harness[];
+  version?: unknown;
 }
 
 function checkState(cwd: string): StateInfo {
@@ -55,7 +57,7 @@ function checkState(cwd: string): StateInfo {
     return { results };
   }
 
-  const state = value as { profile?: unknown; harnesses?: unknown };
+  const state = value as { profile?: unknown; harnesses?: unknown; version?: unknown };
   if (typeof state.profile !== 'string' || !state.profile) {
     results.push({ level: 'error', message: `state: ${STATE_FILE} is missing a "profile" field` });
     return { results };
@@ -97,7 +99,7 @@ function checkState(cwd: string): StateInfo {
     level: 'ok',
     message: `state: profile ${state.profile}, harnesses ${(harnesses ?? [...HARNESSES]).join(', ')}`,
   });
-  return { results, profile: resolved, harnesses };
+  return { results, profile: resolved, harnesses, version: state.version };
 }
 
 function checkProfileFiles(cwd: string, profile: ResolvedProfile, harnesses: Harness[]): CheckResult[] {
@@ -129,6 +131,35 @@ function checkProfileFiles(cwd: string, profile: ResolvedProfile, harnesses: Har
   if (results.length === 0) {
     results.push({ level: 'ok', message: `profile files: ${targets.length}/${targets.length} present` });
   }
+  return results;
+}
+
+function checkConsistency(cwd: string, state: StateInfo): CheckResult[] {
+  const results: CheckResult[] = [];
+
+  if (state.version !== undefined && state.version !== PKG_VERSION) {
+    results.push({
+      level: 'warn',
+      message: `consistency: .jg-reforge.json version ${String(state.version)} differs from installed ${PKG_VERSION} (run \`jg-reforge update\`)`,
+    });
+  }
+
+  if (state.profile) {
+    const declared = state.harnesses ?? [...HARNESSES];
+    const scopedRules = state.profile.rules.filter((rule) => rule.harness);
+    for (const harness of HARNESSES) {
+      if (declared.includes(harness)) continue;
+      const existing = [...new Set(scopedRules.filter((rule) => rule.harness === harness).map((rule) => rule.target))]
+        .filter((target) => fs.existsSync(path.resolve(cwd, target)));
+      if (existing.length > 0) {
+        results.push({
+          level: 'warn',
+          message: `consistency: state excludes "${harness}" but ${existing.join(', ')} exist (re-run with --with ${[...declared, harness].join(',')} or remove them)`,
+        });
+      }
+    }
+  }
+
   return results;
 }
 
@@ -211,6 +242,7 @@ export function runDoctor(cwd: string, harnesses?: Harness[], homeDir = os.homed
   if (stateInfo.profile) {
     results.push(...checkProfileFiles(cwd, stateInfo.profile, activeHarnesses));
   }
+  results.push(...checkConsistency(cwd, stateInfo));
   results.push(...checkPackageScripts(cwd));
 
   return results;

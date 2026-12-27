@@ -124,9 +124,10 @@ Conflicts happen when JSONC is invalid, a managed block has only one marker, or 
 - JSONC validity of project `opencode.jsonc`, `.zed/settings.json`, and global `~/.config/opencode/opencode.json` / `~/.config/zed/settings.json`
 - Zed ↔ OpenCode integration in global Zed settings (API provider vs ACP external agent)
 - Profile-generated files and managed blocks for the state's profile and harnesses
+- State consistency: recorded `version` vs installed CLI version, and harness-scoped files that exist for a harness excluded by `.jg-reforge.json`
 - Recommended `package.json` scripts (`typecheck`, `test`, `build`)
 
-`OK` = good, `WARN` = advisory, `FAIL` = error (**exit code 1**). Warnings alone do not fail the command. Typical warnings: no `.jg-reforge.json` yet, a missing generated file or managed block (`run jg-reforge update`), missing package scripts, or Zed using only the OpenCode API provider instead of ACP (`zed: acp registry`).
+`OK` = good, `WARN` = advisory, `FAIL` = error (**exit code 1**). Warnings alone do not fail the command. Typical warnings: no `.jg-reforge.json` yet, a missing generated file or managed block (`run jg-reforge update`), version drift or harness/state mismatch, missing package scripts, or Zed using only the OpenCode API provider instead of ACP (`zed: acp registry`).
 
 Use `jg-reforge doctor --harnesses zed` to limit harness-specific checks, or `--target <dir>` to check another project.
 
