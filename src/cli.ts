@@ -4,14 +4,16 @@ import { Command } from 'commander';
 import * as clack from '@clack/prompts';
 import { parse, printParseErrorCode, type ParseError } from 'jsonc-parser';
 import { applyPlan, buildPlan } from './engine.js';
-import { formatPlan, formatSummary } from './diff.js';
+import { formatPlan, formatSummary, planSummary } from './diff.js';
 import { runDoctor } from './doctor.js';
 import { mergeJsoncPreserving } from './merge.js';
 import { listProfiles, resolveProfile } from './profiles.js';
 import { HARNESSES, type Harness } from './types.js';
 
 const STATE_FILE = '.jg-reforge.json';
-const PKG_VERSION = '0.1.0';
+const PKG_VERSION = (
+  JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }
+).version;
 
 interface InitFlags {
   profile?: string;
@@ -97,16 +99,32 @@ async function initCommand(flags: InitFlags): Promise<void> {
     clack.intro(`jg-reforge — ${profile}`);
   }
 
-  const plan = buildPlan({ cwd, profile, harnesses, force: flags.force });
+  let plan = buildPlan({ cwd, profile, harnesses, force: flags.force });
+  let summary = planSummary(plan);
   console.log(formatPlan(plan));
 
   if (flags.dryRun) {
-    console.log('Dry run — no files written.');
+    console.log(`Dry run — no files written. (${formatSummary(summary)})`);
     return;
   }
 
   if (interactive() && !flags.yes) {
-    const confirm = await clack.confirm({ message: 'Apply these changes?' });
+    if (summary.conflicts > 0 && !flags.force) {
+      const overwrite = await clack.confirm({
+        message: `${summary.conflicts} file(s) conflict. Overwrite them to apply a clean plan?`,
+      });
+      if (clack.isCancel(overwrite)) {
+        clack.cancel('Cancelled.');
+        process.exit(0);
+      }
+      if (overwrite) {
+        plan = buildPlan({ cwd, profile, harnesses, force: true });
+        summary = planSummary(plan);
+        console.log(formatPlan(plan));
+      }
+    }
+
+    const confirm = await clack.confirm({ message: `Apply these changes? (${formatSummary(summary)})` });
     if (clack.isCancel(confirm) || !confirm) {
       clack.cancel('Cancelled.');
       process.exit(0);
@@ -179,9 +197,10 @@ export function createProgram(): Command {
 
   program
     .command('doctor')
-    .description('Check tools and Zed/OpenCode configuration')
-    .action(() => {
-      const results = runDoctor(process.cwd());
+    .description('Check tools, profile state, and Zed/OpenCode configuration')
+    .option('--harnesses <list>', `limit checks to these harnesses, comma-separated (${HARNESSES.join(', ')})`)
+    .action((flags: { harnesses?: string }) => {
+      const results = runDoctor(process.cwd(), parseHarnesses(flags.harnesses));
       for (const r of results) {
         const tag = r.level === 'ok' ? 'OK  ' : r.level === 'warn' ? 'WARN' : 'FAIL';
         console.log(`  ${tag}  ${r.message}`);

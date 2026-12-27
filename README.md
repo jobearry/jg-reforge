@@ -9,7 +9,8 @@ jg-reforge --profile web --with zed,opencode
 jg-reforge profile list                   # base, web
 jg-reforge profile show web
 jg-reforge update                         # re-apply the profile in .jg-reforge.json
-jg-reforge doctor                         # check tools and Zed/OpenCode integration
+jg-reforge doctor                         # check tools, profile state, and Zed/OpenCode integration
+jg-reforge doctor --harnesses zed          # limit checks to one harness
 ```
 
 Run with `npm run dev -- ...` during development, or `npm run build && npm start -- ...`.

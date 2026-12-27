@@ -58,6 +58,28 @@ export function formatPlan(plan: Plan): string {
   return `${header}\n\n${body || '  (no files)'}\n`;
 }
 
+export function planSummary(plan: Plan): ApplySummary {
+  const summary: ApplySummary = {
+    created: 0,
+    merged: 0,
+    appended: 0,
+    overwritten: 0,
+    unchanged: 0,
+    skipped: 0,
+    conflicts: 0,
+  };
+  for (const action of plan.actions) {
+    if (action.status === 'create') summary.created++;
+    else if (action.status === 'merge') summary.merged++;
+    else if (action.status === 'append') summary.appended++;
+    else if (action.status === 'overwrite') summary.overwritten++;
+    else if (action.status === 'unchanged') summary.unchanged++;
+    else if (action.status === 'skip-existing') summary.skipped++;
+    else if (action.status === 'conflict') summary.conflicts++;
+  }
+  return summary;
+}
+
 export function formatSummary(summary: ApplySummary): string {
   const parts = [
     `${summary.created} created`,
@@ -66,6 +88,7 @@ export function formatSummary(summary: ApplySummary): string {
     `${summary.overwritten} overwritten`,
     `${summary.unchanged} unchanged`,
   ];
+  if (summary.skipped > 0) parts.push(`${summary.skipped} skipped`);
   if (summary.conflicts > 0) parts.push(`${summary.conflicts} conflicts`);
   return parts.join(', ');
 }

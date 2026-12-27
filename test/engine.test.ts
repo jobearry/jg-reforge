@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { applyPlan, buildPlan } from '../src/engine.js';
+import { formatSummary, planSummary } from '../src/diff.js';
 import { listProfiles, resolveProfile } from '../src/profiles.js';
 
 let tmp: string;
@@ -87,5 +88,24 @@ describe('plan/apply engine', () => {
     expect(plan.actions.some((a) => a.target === '.zed/settings.json')).toBe(true);
     expect(plan.actions.some((a) => a.target === 'opencode.jsonc')).toBe(false);
     expect(plan.actions.some((a) => a.target === '.opencode/commands/verify.md')).toBe(false);
+  });
+
+  it('reports conflicts on orphan markers and overwrites them with force', () => {
+    fs.writeFileSync(path.join(tmp, '.gitignore'), '# jg-reforge:begin:base\norphan\n');
+
+    const conflicted = buildPlan({ cwd: tmp, profile: 'base', harnesses: ['opencode'] });
+    expect(planSummary(conflicted).conflicts).toBe(1);
+    expect(formatSummary(planSummary(conflicted))).toContain('1 conflicts');
+    expect(applyPlan(conflicted).summary.conflicts).toBe(1);
+    expect(fs.readFileSync(path.join(tmp, '.gitignore'), 'utf8')).toContain('orphan');
+
+    const forced = buildPlan({ cwd: tmp, profile: 'base', harnesses: ['opencode'], force: true });
+    expect(planSummary(forced).overwritten).toBe(1);
+    expect(applyPlan(forced).rolledBack).toBe(false);
+    const gitignore = fs.readFileSync(path.join(tmp, '.gitignore'), 'utf8');
+    expect(gitignore).not.toContain('orphan');
+    expect(gitignore).toContain('# jg-reforge:begin:base');
+    expect(gitignore).toContain('# jg-reforge:end:base');
+    expect(gitignore).toContain('node_modules/');
   });
 });

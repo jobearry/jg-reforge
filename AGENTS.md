@@ -16,7 +16,7 @@ Bootstrapped with `jg-reforge --profile base`.
 ## Project notes
 
 - **What this is:** `jg-reforge` is a Node/TypeScript CLI (ESM, Node >= 20) that bootstraps Zed + OpenCode project config from layered profiles.
-- **Commands:** `npm run dev -- <args>` (tsx), `npm run build` (tsc → `dist/`), `npm start -- <args>`, `npm test` (vitest), `npm run typecheck`, `npm run doctor` via `node dist/index.js doctor`.
+- **Commands:** `npm run dev -- <args>` (tsx), `npm run build` (tsc → `dist/`), `npm start -- <args>`, `npm test` (vitest), `npm run typecheck`, `npm run doctor`.
 - **Core modules:** `src/cli.ts` (commander + @clack/prompts), `src/profiles.ts` (manifest loading & inheritance), `src/engine.ts` (plan/apply with rollback), `src/merge.ts` (JSONC-preserving merge & managed blocks), `src/diff.ts`, `src/doctor.ts`.
 - **Profiles:** `profiles/<name>/profile.jsonc` with `extends` and `files` rules. Layers apply base-first; multiple rules may target the same file (each own managed block or merge strategy). Add new templates under `profiles/<name>/files/`.
 - **Invariants:** builds a plan before writing; `create-only` and `merge-jsonc` never destroy user edits; JSONC merges must preserve comments via `jsonc-parser`; generated project config is local — never rewrite global `~/.config/zed/settings.json` or `~/.config/opencode/opencode.json`.

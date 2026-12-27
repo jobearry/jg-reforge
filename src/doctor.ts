@@ -3,15 +3,24 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { parse, printParseErrorCode, type ParseError } from 'jsonc-parser';
-import type { CheckResult, Harness } from './types.js';
+import { managedMarkers } from './merge.js';
+import { listProfiles, resolveProfile, type ResolvedProfile } from './profiles.js';
+import { HARNESSES, type CheckResult, type Harness } from './types.js';
+
+const STATE_FILE = '.jg-reforge.json';
+const RECOMMENDED_SCRIPTS = ['typecheck', 'test', 'build'] as const;
+
+function parseJsonc(text: string): { value?: unknown; error?: string } {
+  const errors: ParseError[] = [];
+  const value = parse(text, errors, { allowTrailingComma: true });
+  if (errors.length > 0) return { error: printParseErrorCode(errors[0].error) };
+  return { value };
+}
 
 function checkJsonc(filePath: string, label: string): CheckResult {
   if (!fs.existsSync(filePath)) return { level: 'warn', message: `${label}: not present (${filePath})` };
-  const errors: ParseError[] = [];
-  parse(fs.readFileSync(filePath, 'utf8'), errors, { allowTrailingComma: true });
-  if (errors.length > 0) {
-    return { level: 'error', message: `${label}: invalid JSONC (${printParseErrorCode(errors[0].error)})` };
-  }
+  const { error } = parseJsonc(fs.readFileSync(filePath, 'utf8'));
+  if (error) return { level: 'error', message: `${label}: invalid JSONC (${error})` };
   return { level: 'ok', message: `${label}: valid JSONC` };
 }
 
@@ -22,32 +31,154 @@ function isOnPath(binary: string): boolean {
   return lookup.status === 0;
 }
 
-export function runDoctor(cwd: string, harnesses: Harness[] = ['zed', 'opencode']): CheckResult[] {
+interface StateInfo {
+  results: CheckResult[];
+  profile?: ResolvedProfile;
+  harnesses?: Harness[];
+}
+
+function checkState(cwd: string): StateInfo {
   const results: CheckResult[] = [];
+  const statePath = path.join(cwd, STATE_FILE);
+  if (!fs.existsSync(statePath)) {
+    results.push({ level: 'warn', message: `state: no ${STATE_FILE} (run \`jg-reforge --profile <name>\`)` });
+    return { results };
+  }
+
+  const { value, error } = parseJsonc(fs.readFileSync(statePath, 'utf8'));
+  if (error) {
+    results.push({ level: 'error', message: `state: invalid JSONC in ${STATE_FILE} (${error})` });
+    return { results };
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    results.push({ level: 'error', message: `state: ${STATE_FILE} must contain a JSONC object` });
+    return { results };
+  }
+
+  const state = value as { profile?: unknown; harnesses?: unknown };
+  if (typeof state.profile !== 'string' || !state.profile) {
+    results.push({ level: 'error', message: `state: ${STATE_FILE} is missing a "profile" field` });
+    return { results };
+  }
+
+  let harnesses: Harness[] | undefined;
+  if (state.harnesses !== undefined) {
+    if (
+      !Array.isArray(state.harnesses) ||
+      state.harnesses.some((h) => !(HARNESSES as readonly string[]).includes(h))
+    ) {
+      results.push({
+        level: 'error',
+        message: `state: invalid "harnesses" in ${STATE_FILE} (available: ${HARNESSES.join(', ')})`,
+      });
+    } else {
+      harnesses = state.harnesses as Harness[];
+    }
+  }
+
+  const available = listProfiles();
+  if (!available.includes(state.profile)) {
+    results.push({
+      level: 'error',
+      message: `state: unknown profile "${state.profile}". Available: ${available.join(', ') || '(none)'}`,
+    });
+    return { results, harnesses };
+  }
+
+  let resolved: ResolvedProfile;
+  try {
+    resolved = resolveProfile(state.profile);
+  } catch (err) {
+    results.push({ level: 'error', message: `profile "${state.profile}": ${(err as Error).message}` });
+    return { results, harnesses };
+  }
+
+  results.push({
+    level: 'ok',
+    message: `state: profile ${state.profile}, harnesses ${(harnesses ?? [...HARNESSES]).join(', ')}`,
+  });
+  return { results, profile: resolved, harnesses };
+}
+
+function checkProfileFiles(cwd: string, profile: ResolvedProfile, harnesses: Harness[]): CheckResult[] {
+  const results: CheckResult[] = [];
+  const rules = profile.rules.filter((rule) => !rule.harness || harnesses.includes(rule.harness));
+  const targets = [...new Set(rules.map((rule) => rule.target))];
+
+  for (const target of targets) {
+    const absolute = path.resolve(cwd, target);
+    if (!fs.existsSync(absolute)) {
+      results.push({ level: 'warn', message: `profile file: ${target} is missing (run \`jg-reforge update\`)` });
+      continue;
+    }
+
+    const existing = fs.readFileSync(absolute, 'utf8');
+    for (const rule of rules.filter((r) => r.target === target && r.strategy === 'append-markers')) {
+      const style = path.basename(target).endsWith('.gitignore') ? 'hash' : 'html';
+      const id = rule.marker ?? rule.profile;
+      const markers = managedMarkers(id, style);
+      if (!existing.includes(markers.begin) || !existing.includes(markers.end)) {
+        results.push({
+          level: 'warn',
+          message: `profile file: ${target} is missing the "${id}" managed block (run \`jg-reforge update\`)`,
+        });
+      }
+    }
+  }
+
+  if (results.length === 0) {
+    results.push({ level: 'ok', message: `profile files: ${targets.length}/${targets.length} present` });
+  }
+  return results;
+}
+
+function checkPackageScripts(cwd: string): CheckResult[] {
+  const pkgPath = path.join(cwd, 'package.json');
+  if (!fs.existsSync(pkgPath)) return [];
+
+  const { value, error } = parseJsonc(fs.readFileSync(pkgPath, 'utf8'));
+  if (error || !value || typeof value !== 'object' || Array.isArray(value)) {
+    return [{ level: 'warn', message: 'package.json: invalid JSON; cannot check scripts' }];
+  }
+  const scripts = (value as { scripts?: unknown }).scripts;
+  if (!scripts || typeof scripts !== 'object' || Array.isArray(scripts)) {
+    return [{ level: 'warn', message: 'package.json: no scripts section' }];
+  }
+
+  const missing = RECOMMENDED_SCRIPTS.filter((name) => !(name in (scripts as Record<string, unknown>)));
+  return missing.length > 0
+    ? [{ level: 'warn', message: `package.json: missing scripts (${missing.join(', ')}) used by /verify and /web-check` }]
+    : [{ level: 'ok', message: `package.json: ${RECOMMENDED_SCRIPTS.join(', ')} scripts present` }];
+}
+
+export function runDoctor(cwd: string, harnesses?: Harness[], homeDir = os.homedir()): CheckResult[] {
+  const stateInfo = checkState(cwd);
+  const results = [...stateInfo.results];
+  const activeHarnesses = harnesses ?? stateInfo.harnesses ?? [...HARNESSES];
+
   const major = Number(process.versions.node.split('.')[0]);
   results.push({
     level: major >= 20 ? 'ok' : 'error',
     message: `node ${process.versions.node} (requires >= 20)`,
   });
 
-  if (harnesses.includes('opencode')) {
+  if (activeHarnesses.includes('opencode')) {
     results.push({
       level: isOnPath('opencode') ? 'ok' : 'error',
       message: isOnPath('opencode') ? 'opencode: found on PATH' : 'opencode: not found on PATH',
     });
     results.push(checkJsonc(path.join(cwd, 'opencode.jsonc'), 'project opencode.jsonc'));
-    results.push(checkJsonc(path.join(os.homedir(), '.config', 'opencode', 'opencode.json'), 'global opencode.json'));
+    results.push(checkJsonc(path.join(homeDir, '.config', 'opencode', 'opencode.json'), 'global opencode.json'));
   }
 
-  if (harnesses.includes('zed')) {
+  if (activeHarnesses.includes('zed')) {
     results.push(checkJsonc(path.join(cwd, '.zed', 'settings.json'), 'project .zed/settings.json'));
-    const globalZed = path.join(os.homedir(), '.config', 'zed', 'settings.json');
+    const globalZed = path.join(homeDir, '.config', 'zed', 'settings.json');
     results.push(checkJsonc(globalZed, 'global zed settings.json'));
 
     if (fs.existsSync(globalZed)) {
-      const errors: ParseError[] = [];
-      const settings = parse(fs.readFileSync(globalZed, 'utf8'), errors, { allowTrailingComma: true });
-      if (!errors.length && settings && typeof settings === 'object') {
+      const { value: settings, error } = parseJsonc(fs.readFileSync(globalZed, 'utf8'));
+      if (!error && settings && typeof settings === 'object' && !Array.isArray(settings)) {
         const s = settings as Record<string, unknown>;
         const agent = (s.agent ?? {}) as Record<string, unknown>;
         const defaultModel = (agent.default_model ?? {}) as Record<string, unknown>;
@@ -76,6 +207,11 @@ export function runDoctor(cwd: string, harnesses: Harness[] = ['zed', 'opencode'
       }
     }
   }
+
+  if (stateInfo.profile) {
+    results.push(...checkProfileFiles(cwd, stateInfo.profile, activeHarnesses));
+  }
+  results.push(...checkPackageScripts(cwd));
 
   return results;
 }

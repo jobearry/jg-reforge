@@ -74,10 +74,12 @@ export function buildPlan(options: BuildOptions): Plan {
     } else {
       // append-markers
       const style = path.basename(rule.target).endsWith('.gitignore') ? 'hash' : 'html';
-      const result = appendWithMarkers(before ?? '', rendered, rule.marker ?? rule.profile, style);
+      const id = rule.marker ?? rule.profile;
+      const result = appendWithMarkers(before ?? '', rendered, id, style);
       if (!result.ok) {
+        const clean = appendWithMarkers('', rendered, id, style);
         action = force
-          ? { ...base, status: 'overwrite', after: rendered, reason: result.error }
+          ? { ...base, status: 'overwrite', after: clean.ok ? clean.content : rendered, reason: result.error }
           : { ...base, status: 'conflict', reason: result.error };
       } else {
         action = result.changed
