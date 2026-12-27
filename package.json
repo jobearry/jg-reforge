@@ -35,7 +35,8 @@
   },
   "files": [
     "dist",
-    "profiles"
+    "profiles",
+    "USAGE.md"
   ],
   "engines": {
     "node": ">=20"

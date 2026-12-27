@@ -4,16 +4,20 @@ A CLI that bootstraps an AI harness (Zed + OpenCode) for a project from composab
 
 ```sh
 jg-reforge --profile web                  # bootstrap the current directory
+jg-reforge --profile web --target ../app   # bootstrap a different directory
 jg-reforge --profile web --dry-run        # preview changes without writing
 jg-reforge --profile web --with zed,opencode
 jg-reforge profile list                   # base, web, desktop, mobile (+ user profiles)
 jg-reforge profile show web
 jg-reforge update                         # re-apply the profile in .jg-reforge.json
+jg-reforge update --target ../app          # re-apply in another directory
 jg-reforge doctor                         # check tools, profile state, and Zed/OpenCode integration
 jg-reforge doctor --harnesses zed          # limit checks to one harness
 ```
 
 Run with `npm run dev -- ...` during development, or `npm run build && npm start -- ...`.
+
+See [USAGE.md](USAGE.md) for the full guide: workflows, flags, merge/conflict behavior, `doctor`, and custom profiles.
 
 ## How profiles work
 

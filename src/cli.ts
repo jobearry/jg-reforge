@@ -18,9 +18,15 @@ const PKG_VERSION = (
 interface InitFlags {
   profile?: string;
   with?: string;
+  target?: string;
   dryRun?: boolean;
   force?: boolean;
   yes?: boolean;
+}
+
+/** Commander parses shared flags on the root command, so read them with parent options merged. */
+function globals(command: Command): Record<string, unknown> {
+  return command.optsWithGlobals() as Record<string, unknown>;
 }
 
 const interactive = () => Boolean(process.stdin.isTTY && process.stdout.isTTY);
@@ -92,7 +98,7 @@ function writeState(cwd: string, profile: string, harnesses: Harness[]): void {
 }
 
 async function initCommand(flags: InitFlags): Promise<void> {
-  const cwd = process.cwd();
+  const cwd = path.resolve(flags.target ?? process.cwd());
   const { profile, harnesses } = await resolveInitOptions(flags);
 
   if (interactive()) {
@@ -149,6 +155,7 @@ function addInitOptions(command: Command): Command {
   return command
     .option('-p, --profile <name>', `project profile (${listProfiles().join(', ')})`)
     .option('-w, --with <harnesses>', `harnesses to configure, comma-separated (${HARNESSES.join(', ')})`)
+    .option('-t, --target <dir>', 'target project directory (defaults to current directory)')
     .option('-n, --dry-run', 'preview changes without writing files')
     .option('-f, --force', 'overwrite conflicting files instead of skipping')
     .option('-y, --yes', 'skip confirmation prompt');
@@ -161,13 +168,13 @@ export function createProgram(): Command {
     .description('AI harness bootstrapper for Zed + OpenCode')
     .version(PKG_VERSION);
 
-  addInitOptions(program).action(async (flags: InitFlags) => {
-    await initCommand(flags);
+  addInitOptions(program).action(async (_flags, command) => {
+    await initCommand(globals(command) as InitFlags);
   });
 
-  addInitOptions(program.command('init').description('Bootstrap the AI harness in the current directory'))
-    .action(async (flags: InitFlags) => {
-      await initCommand(flags);
+  addInitOptions(program.command('init').description('Bootstrap the AI harness in the target or current directory'))
+    .action(async (_flags, command) => {
+      await initCommand(globals(command) as InitFlags);
     });
 
   const profileCmd = program.command('profile').description('Inspect available profiles');
@@ -199,9 +206,12 @@ export function createProgram(): Command {
   program
     .command('doctor')
     .description('Check tools, profile state, and Zed/OpenCode configuration')
+    .option('-t, --target <dir>', 'target project directory (defaults to current directory)')
     .option('--harnesses <list>', `limit checks to these harnesses, comma-separated (${HARNESSES.join(', ')})`)
-    .action((flags: { harnesses?: string }) => {
-      const results = runDoctor(process.cwd(), parseHarnesses(flags.harnesses));
+    .action((_flags, command) => {
+      const flags = globals(command);
+      const cwd = path.resolve((flags.target as string | undefined) ?? process.cwd());
+      const results = runDoctor(cwd, parseHarnesses(flags.harnesses as string | undefined));
       for (const r of results) {
         const tag = r.level === 'ok' ? 'OK  ' : r.level === 'warn' ? 'WARN' : 'FAIL';
         console.log(`  ${tag}  ${r.message}`);
@@ -212,12 +222,15 @@ export function createProgram(): Command {
   program
     .command('update')
     .description('Re-apply the profile recorded in .jg-reforge.json')
+    .option('-t, --target <dir>', 'target project directory (defaults to current directory)')
     .option('-n, --dry-run', 'preview changes without writing files')
     .option('-f, --force', 'overwrite conflicting files instead of skipping')
-    .action(async (flags: { dryRun?: boolean; force?: boolean }) => {
-      const statePath = path.join(process.cwd(), STATE_FILE);
+    .action(async (_flags, command) => {
+      const flags = globals(command);
+      const cwd = path.resolve((flags.target as string | undefined) ?? process.cwd());
+      const statePath = path.join(cwd, STATE_FILE);
       if (!fs.existsSync(statePath)) {
-        throw new Error(`No ${STATE_FILE} found. Run \`jg-reforge --profile <name>\` first.`);
+        throw new Error(`No ${STATE_FILE} found in ${cwd}. Run \`jg-reforge --profile <name>\` first.`);
       }
       const errors: ParseError[] = [];
       const state = parse(fs.readFileSync(statePath, 'utf8'), errors) as {
@@ -225,14 +238,15 @@ export function createProgram(): Command {
         harnesses?: Harness[];
       };
       if (errors.length > 0) {
-        throw new Error(`Invalid JSONC in ${STATE_FILE}: ${printParseErrorCode(errors[0].error)}`);
+        throw new Error(`Invalid JSONC in ${statePath}: ${printParseErrorCode(errors[0].error)}`);
       }
-      if (!state?.profile) throw new Error(`${STATE_FILE} is missing a "profile" field`);
+      if (!state?.profile) throw new Error(`${statePath} is missing a "profile" field`);
       await initCommand({
         profile: state.profile,
         with: state.harnesses?.join(','),
-        dryRun: flags.dryRun,
-        force: flags.force,
+        target: cwd,
+        dryRun: flags.dryRun as boolean | undefined,
+        force: flags.force as boolean | undefined,
         yes: !interactive(),
       });
     });
