@@ -1,0 +1,9 @@
+# jg-reforge:begin:base
+node_modules/
+dist/
+coverage/
+*.log
+.env
+.env.*
+!.env.example
+# jg-reforge:end:base

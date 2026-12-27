@@ -1,0 +1,35 @@
+{
+  "name": "base",
+  "description": "Shared AI harness foundation for Zed + OpenCode",
+  "harnesses": ["zed", "opencode"],
+  "files": [
+    {
+      "source": "files/AGENTS.md",
+      "target": "AGENTS.md",
+      "strategy": "create-only"
+    },
+    {
+      "source": "files/gitignore.txt",
+      "target": ".gitignore",
+      "strategy": "append-markers"
+    },
+    {
+      "source": "files/opencode.jsonc",
+      "target": "opencode.jsonc",
+      "strategy": "merge-jsonc",
+      "harness": "opencode"
+    },
+    {
+      "source": "files/zed-settings.jsonc",
+      "target": ".zed/settings.json",
+      "strategy": "merge-jsonc",
+      "harness": "zed"
+    },
+    {
+      "source": "files/commands/verify.md",
+      "target": ".opencode/commands/verify.md",
+      "strategy": "create-only",
+      "harness": "opencode"
+    }
+  ]
+}

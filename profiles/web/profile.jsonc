@@ -1,0 +1,29 @@
+{
+  "name": "web",
+  "description": "Web projects: TypeScript/browser conventions, checks, and skills",
+  "extends": ["base"],
+  "files": [
+    {
+      "source": "files/AGENTS-web.md",
+      "target": "AGENTS.md",
+      "strategy": "append-markers"
+    },
+    {
+      "source": "files/gitignore-web.txt",
+      "target": ".gitignore",
+      "strategy": "append-markers"
+    },
+    {
+      "source": "files/commands/web-check.md",
+      "target": ".opencode/commands/web-check.md",
+      "strategy": "create-only",
+      "harness": "opencode"
+    },
+    {
+      "source": "files/skills/web-conventions/SKILL.md",
+      "target": ".opencode/skills/web-conventions/SKILL.md",
+      "strategy": "create-only",
+      "harness": "opencode"
+    }
+  ]
+}

@@ -1,0 +1,54 @@
+# jg-reforge
+
+A CLI that bootstraps an AI harness (Zed + OpenCode) for a project from composable **profiles**.
+
+```sh
+jg-reforge --profile web                  # bootstrap the current directory
+jg-reforge --profile web --dry-run        # preview changes without writing
+jg-reforge --profile web --with zed,opencode
+jg-reforge profile list                   # base, web
+jg-reforge profile show web
+jg-reforge update                         # re-apply the profile in .jg-reforge.json
+jg-reforge doctor                         # check tools and Zed/OpenCode integration
+```
+
+Run with `npm run dev -- ...` during development, or `npm run build && npm start -- ...`.
+
+## How profiles work
+
+`--profile` selects the **project type**; `--with` selects which **harnesses** to configure (`zed`, `opencode`, both by default). Profiles live in `profiles/<name>/profile.jsonc` and can `extends` other profiles. Layers are applied base-first:
+
+```
+base  →  shared AGENTS.md, .gitignore, opencode.jsonc, .zed/settings.json, /verify
+web   →  extends base, adds web instructions, ignores, /web-check, web-conventions skill
+```
+
+Each file rule declares a merge strategy so re-running never destroys your edits:
+
+| Strategy | Behavior |
+|---|---|
+| `create-only` | Create if missing; never overwrite |
+| `merge-jsonc` | Deep-merge additive keys; preserves comments and your values |
+| `append-markers` | Update a layer-owned managed block (`<!-- jg-reforge:begin:web -->`); append it if absent |
+| `overwrite` | Only with `--force` |
+
+The engine builds a **plan** first, prints a diff, then applies it with rollback on write failure. Generating and committing the resulting files makes the AI harness reviewable and shared.
+
+All generated config is project-local; global `~/.config/zed/settings.json` and `~/.config/opencode/opencode.json` are only inspected by `doctor`, never rewritten.
+
+## Development
+
+```sh
+npm install
+npm run typecheck
+npm test
+npm run build
+```
+
+## Roadmap
+
+- [x] **M0** — CLI skeleton, `profile list/show`, `--dry-run`, diff rendering, `doctor`
+- [x] **M1** — `base` layer, plan/apply engine, `create-only` + `merge-jsonc` + `append-markers`, `update`
+- [x] **M2** — `web` profile (instructions, commands, skill, ignores)
+- [ ] **M3** — Interactive prompts polish, `--force`/`--yes` flows, richer `doctor` checks
+- [ ] **M4** — `desktop`/`mobile` layers, custom user profiles, npm distribution

@@ -1,0 +1,5 @@
+{
+  // Project-local Zed settings; merged over ~/.config/zed/settings.json
+  "tab_size": 2,
+  "format_on_save": "on"
+}
