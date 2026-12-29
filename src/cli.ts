@@ -6,7 +6,6 @@ import { parse, printParseErrorCode, type ParseError } from 'jsonc-parser';
 import { applyPlan, buildPlan } from './engine.js';
 import { formatPlan, formatSummary, planSummary } from './diff.js';
 import { runDoctor } from './doctor.js';
-import { mergeJsoncPreserving } from './merge.js';
 import { listProfiles, resolveProfile } from './profiles.js';
 import { HARNESSES, type Harness } from './types.js';
 import { PKG_VERSION } from './version.js';
@@ -15,6 +14,7 @@ const STATE_FILE = '.jg-reforge.json';
 
 interface InitFlags {
   profile?: string;
+  stack?: string;
   with?: string;
   target?: string;
   dryRun?: boolean;
@@ -43,8 +43,11 @@ function parseHarnesses(value?: string): Harness[] | undefined {
   return [...new Set(items)] as Harness[];
 }
 
-async function resolveInitOptions(flags: InitFlags): Promise<{ profile: string; harnesses: Harness[] }> {
+async function resolveInitOptions(
+  flags: InitFlags,
+): Promise<{ profile: string; stack?: string; harnesses: Harness[] }> {
   let profile = flags.profile;
+  let stack = flags.stack;
   let harnesses = parseHarnesses(flags.with);
 
   if (!profile) {
@@ -61,6 +64,39 @@ async function resolveInitOptions(flags: InitFlags): Promise<{ profile: string; 
       process.exit(0);
     }
     profile = chosen as string;
+  }
+
+  const resolved = resolveProfile(profile);
+  if (stack !== undefined && resolved.stacks.length === 0) {
+    throw new Error(`Profile "${profile}" does not support --stack.`);
+  }
+
+  if (resolved.stacks.length > 0) {
+    if (!stack) {
+      if (interactive()) {
+        const chosen = await clack.select({
+          message: `Choose a stack for ${profile}`,
+          options: resolved.stacks.map((s) => ({
+            value: s.name,
+            label: s.label ?? s.name,
+            hint: s.description,
+          })),
+          initialValue: resolved.defaultStack,
+        });
+        if (clack.isCancel(chosen)) {
+          clack.cancel('Cancelled.');
+          process.exit(0);
+        }
+        stack = chosen as string;
+      } else {
+        stack = resolved.defaultStack;
+      }
+    }
+    if (!resolved.stacks.some((s) => s.name === stack)) {
+      throw new Error(
+        `Unknown stack "${stack}" for profile "${profile}". Available: ${resolved.stacks.map((s) => s.name).join(', ')}`,
+      );
+    }
   }
 
   if (!harnesses) {
@@ -81,29 +117,29 @@ async function resolveInitOptions(flags: InitFlags): Promise<{ profile: string; 
     }
   }
 
-  return { profile, harnesses };
+  return { profile, stack, harnesses };
 }
 
-function writeState(cwd: string, profile: string, harnesses: Harness[]): void {
+function writeState(cwd: string, profile: string, harnesses: Harness[], stack?: string): void {
   const target = path.join(cwd, STATE_FILE);
-  const state = JSON.stringify({ profile, harnesses, version: PKG_VERSION }, null, 2) + '\n';
-  let content = state;
-  if (fs.existsSync(target)) {
-    const merged = mergeJsoncPreserving(fs.readFileSync(target, 'utf8'), state);
-    if (merged.ok) content = merged.content;
-  }
-  fs.writeFileSync(target, content, 'utf8');
+  const state = {
+    profile,
+    ...(stack ? { stack } : {}),
+    harnesses,
+    version: PKG_VERSION,
+  };
+  fs.writeFileSync(target, JSON.stringify(state, null, 2) + '\n', 'utf8');
 }
 
 async function initCommand(flags: InitFlags): Promise<void> {
   const cwd = path.resolve(flags.target ?? process.cwd());
-  const { profile, harnesses } = await resolveInitOptions(flags);
+  const { profile, stack, harnesses } = await resolveInitOptions(flags);
 
   if (interactive()) {
-    clack.intro(`jg-reforge — ${profile}`);
+    clack.intro(`jg-reforge — ${profile}${stack ? ` (${stack})` : ''}`);
   }
 
-  let plan = buildPlan({ cwd, profile, harnesses, force: flags.force });
+  let plan = buildPlan({ cwd, profile, stack, harnesses, force: flags.force });
   let summary = planSummary(plan);
   console.log(formatPlan(plan));
 
@@ -122,7 +158,7 @@ async function initCommand(flags: InitFlags): Promise<void> {
         process.exit(0);
       }
       if (overwrite) {
-        plan = buildPlan({ cwd, profile, harnesses, force: true });
+        plan = buildPlan({ cwd, profile, stack, harnesses, force: true });
         summary = planSummary(plan);
         console.log(formatPlan(plan));
       }
@@ -144,7 +180,7 @@ async function initCommand(flags: InitFlags): Promise<void> {
   if (result.summary.conflicts > 0) {
     console.log('Some files were left untouched due to conflicts. Re-run with --force to overwrite them.');
   } else {
-    writeState(cwd, profile, harnesses);
+    writeState(cwd, profile, harnesses, stack);
     console.log('Done. Zed and OpenCode reload project config automatically (/reload in OpenCode for a full reload).');
   }
 }
@@ -152,6 +188,7 @@ async function initCommand(flags: InitFlags): Promise<void> {
 function addInitOptions(command: Command): Command {
   return command
     .option('-p, --profile <name>', `project profile (${listProfiles().join(', ')})`)
+    .option('-s, --stack <name>', 'frontend stack for profiles with stacks (web: angular, vanilla; default: angular)')
     .option('-w, --with <harnesses>', `harnesses to configure, comma-separated (${HARNESSES.join(', ')})`)
     .option('-t, --target <dir>', 'target project directory (defaults to current directory)')
     .option('-n, --dry-run', 'preview changes without writing files')
@@ -189,11 +226,19 @@ export function createProgram(): Command {
   profileCmd
     .command('show <name>')
     .description('Show a profile manifest and its files')
-    .action((name: string) => {
-      const resolved = resolveProfile(name);
+    .option('-s, --stack <name>', 'show rules for a specific stack')
+    .action((name: string, _flags: unknown, command: Command) => {
+      const flags = globals(command) as { stack?: string };
+      const resolved = resolveProfile(name, { stack: flags.stack });
       console.log(`Profile: ${resolved.name}`);
       console.log(`Layers:  ${resolved.chain.join(' -> ')}`);
       console.log(`Targets: ${resolved.harnesses.join(', ')}`);
+      if (resolved.stacks.length > 0) {
+        console.log(
+          `Stacks:  ${resolved.stacks.map((s) => `${s.name}${s.name === resolved.defaultStack ? ' (default)' : ''}`).join(', ')}`,
+        );
+        console.log(`Active:  ${resolved.stack}`);
+      }
       console.log(`\nFiles (${resolved.rules.length}):`);
       for (const rule of resolved.rules) {
         const scope = rule.harness ? ` [${rule.harness}]` : '';
@@ -233,6 +278,7 @@ export function createProgram(): Command {
       const errors: ParseError[] = [];
       const state = parse(fs.readFileSync(statePath, 'utf8'), errors) as {
         profile?: string;
+        stack?: string;
         harnesses?: Harness[];
       };
       if (errors.length > 0) {
@@ -241,6 +287,7 @@ export function createProgram(): Command {
       if (!state?.profile) throw new Error(`${statePath} is missing a "profile" field`);
       await initCommand({
         profile: state.profile,
+        stack: state.stack,
         with: state.harnesses?.join(','),
         target: cwd,
         dryRun: flags.dryRun as boolean | undefined,

@@ -1,7 +1,20 @@
 {
   "name": "web",
-  "description": "Web projects: TypeScript/browser conventions, checks, and skills",
+  "description": "Web projects: Angular + Tailwind CSS or Vanilla TypeScript",
   "extends": ["base"],
+  "stacks": [
+    {
+      "name": "angular",
+      "label": "Angular + Tailwind CSS",
+      "description": "Standalone components, signals, built-in control flow, and Tailwind CSS",
+      "default": true
+    },
+    {
+      "name": "vanilla",
+      "label": "Vanilla (TypeScript)",
+      "description": "Plain TypeScript DOM apps (no UI framework), typically Vite"
+    }
+  ],
   "files": [
     {
       "source": "files/AGENTS-web.md",

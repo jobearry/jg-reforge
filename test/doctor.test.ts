@@ -104,4 +104,39 @@ describe('doctor', () => {
     expect(zedOnly.some((r) => r.message.startsWith('opencode:'))).toBe(false);
     expect(zedOnly.some((r) => r.level === 'ok' && r.message.includes('API provider + ACP external agent'))).toBe(true);
   });
+
+  it('checks stack dependencies and validates stack in state', () => {
+    applyPlan(buildPlan({ cwd: tmp, profile: 'web', stack: 'angular', harnesses: ['zed', 'opencode'] }));
+    writeState('{ "profile": "web", "stack": "angular", "harnesses": ["zed", "opencode"] }');
+    fs.writeFileSync(
+      path.join(tmp, 'package.json'),
+      JSON.stringify({
+        scripts: { typecheck: 'tsc --noEmit', test: 'ng test', build: 'ng build' },
+        dependencies: { '@angular/core': '^20.0.0' },
+        devDependencies: { tailwindcss: '^4.0.0', typescript: '^5.8.0' },
+      }),
+    );
+
+    let results = runDoctor(tmp, ['zed', 'opencode'], home);
+    expect(results.some((r) => r.level === 'ok' && r.message.includes('state: profile web (stack angular)'))).toBe(true);
+    expect(results.some((r) => r.level === 'ok' && r.message.includes('stack (angular): @angular/core, tailwindcss'))).toBe(true);
+    expect(results.some((r) => r.message.includes('missing the "web-stack" managed block'))).toBe(false);
+
+    fs.writeFileSync(
+      path.join(tmp, 'package.json'),
+      JSON.stringify({ scripts: { typecheck: 'tsc', test: 'vitest', build: 'tsc' }, devDependencies: { typescript: '^5.8.0' } }),
+    );
+    results = runDoctor(tmp, ['zed', 'opencode'], home);
+    expect(results.some((r) => r.level === 'warn' && r.message.includes('stack (angular): missing package dependencies (@angular/core, tailwindcss)'))).toBe(true);
+
+    writeState('{ "profile": "web", "stack": "vanilla" }');
+    results = runDoctor(tmp, ['zed', 'opencode'], home);
+    expect(results.some((r) => r.level === 'ok' && r.message.includes('stack (vanilla): typescript in package.json'))).toBe(true);
+
+    writeState('{ "profile": "web", "stack": "nope" }');
+    expect(runDoctor(tmp, ['zed'], home).some((r) => r.level === 'error' && r.message.includes('Unknown stack "nope"'))).toBe(true);
+
+    writeState('{ "profile": "web", "stack": 123 }');
+    expect(runDoctor(tmp, ['zed'], home).some((r) => r.level === 'error' && r.message.includes('invalid "stack"'))).toBe(true);
+  });
 });

@@ -1,0 +1,29 @@
+{
+  "name": "angular",
+  "files": [
+    {
+      "source": "files/AGENTS-angular.md",
+      "target": "AGENTS.md",
+      "strategy": "append-markers",
+      "marker": "web-stack"
+    },
+    {
+      "source": "files/gitignore-angular.txt",
+      "target": ".gitignore",
+      "strategy": "append-markers",
+      "marker": "web-stack"
+    },
+    {
+      "source": "files/commands/angular-feature.md",
+      "target": ".opencode/commands/angular-feature.md",
+      "strategy": "create-only",
+      "harness": "opencode"
+    },
+    {
+      "source": "files/skills/angular-tailwind/SKILL.md",
+      "target": ".opencode/skills/angular-tailwind/SKILL.md",
+      "strategy": "create-only",
+      "harness": "opencode"
+    }
+  ]
+}

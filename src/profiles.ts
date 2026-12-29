@@ -3,7 +3,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse, printParseErrorCode, type ParseError } from 'jsonc-parser';
-import { HARNESSES, type Harness, type ProfileManifest, type ResolvedRule } from './types.js';
+import {
+  HARNESSES,
+  type FileRule,
+  type Harness,
+  type ProfileManifest,
+  type ResolvedRule,
+  type StackSpec,
+} from './types.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -59,6 +66,20 @@ function loadManifest(name: string): { manifest: ProfileManifest; dir: string; u
     if (manifest.harnesses) {
       for (const h of manifest.harnesses) assertHarness(h, name);
     }
+    if (manifest.stacks !== undefined) {
+      if (
+        !Array.isArray(manifest.stacks) ||
+        manifest.stacks.some(
+          (s) =>
+            !s ||
+            typeof s.name !== 'string' ||
+            !s.name ||
+            (s.default !== undefined && typeof s.default !== 'boolean'),
+        )
+      ) {
+        throw new Error(`Profile "${name}" has invalid "stacks" entries`);
+      }
+    }
     return { manifest: { ...manifest, name: manifest.name ?? name }, dir, userDefined: root === userRoot };
   }
   throw new Error(`Unknown profile "${name}". Available: ${listProfiles().join(', ') || '(none)'}`);
@@ -78,10 +99,34 @@ export interface ResolvedProfile {
   chain: string[];
   /** True when the leaf profile was loaded from the user profiles directory. */
   userDefined: boolean;
+  /** Stack options declared by this profile (or inherited from an extended layer). */
+  stacks: StackSpec[];
+  /** Selected stack slug (undefined when the profile has no stacks). */
+  stack?: string;
+  /** Default stack slug when --stack is omitted. */
+  defaultStack?: string;
+}
+
+export interface ResolveProfileOptions {
+  stack?: string;
+}
+
+interface StackOverlay {
+  files: FileRule[];
+}
+
+function loadStackOverlay(profileDir: string, stack: string, layerName: string): StackOverlay | undefined {
+  const overlayPath = path.join(profileDir, 'stacks', stack, 'profile.jsonc');
+  if (!fs.existsSync(overlayPath)) return undefined;
+  const overlay = parseJsonc<StackOverlay>(fs.readFileSync(overlayPath, 'utf8'), overlayPath);
+  if (!overlay || typeof overlay !== 'object' || !Array.isArray(overlay.files)) {
+    throw new Error(`Stack overlay "${stack}" in profile "${layerName}" is missing a "files" array`);
+  }
+  return overlay;
 }
 
 /** Resolve a profile and its `extends` chain, base layer first, child overrides last. */
-export function resolveProfile(name: string): ResolvedProfile {
+export function resolveProfile(name: string, options: ResolveProfileOptions = {}): ResolvedProfile {
   const layers: Array<{ manifest: ProfileManifest; dir: string; userDefined: boolean }> = [];
 
   const visit = (current: string, stack: string[]) => {
@@ -95,26 +140,54 @@ export function resolveProfile(name: string): ResolvedProfile {
 
   visit(name, []);
 
+  // The leaf-most layer declaring `stacks` supplies the available options for the chain ([] opts out).
+  let stackSpecs: StackSpec[] = [];
+  for (const { manifest } of layers) {
+    if (manifest.stacks) stackSpecs = manifest.stacks;
+  }
+
+  let selectedStack: string | undefined;
+  if (options.stack !== undefined && stackSpecs.length === 0) {
+    throw new Error(`Profile "${name}" does not support --stack.`);
+  }
+  if (stackSpecs.length > 0) {
+    const defaultSpec = stackSpecs.find((s) => s.default) ?? stackSpecs[0];
+    selectedStack = options.stack ?? defaultSpec.name;
+    if (!stackSpecs.some((s) => s.name === selectedStack)) {
+      throw new Error(
+        `Unknown stack "${selectedStack}" for profile "${name}". Available: ${stackSpecs.map((s) => s.name).join(', ')}`,
+      );
+    }
+  }
+
   const rules: ResolvedRule[] = [];
   const seen = new Set<string>();
   let description = '';
   let harnesses: Harness[] = [...HARNESSES];
 
-  for (const { manifest, dir } of layers) {
-    if (manifest.description) description = manifest.description;
-    if (manifest.harnesses) harnesses = manifest.harnesses;
-    for (const rule of manifest.files) {
-      if (rule.harness) assertHarness(rule.harness, manifest.name);
+  const pushRules = (profileName: string, dir: string, layerRules: FileRule[]) => {
+    for (const rule of layerRules) {
+      if (rule.harness) assertHarness(rule.harness, profileName);
       const sourcePath = path.join(dir, rule.source);
       if (!fs.existsSync(sourcePath)) {
-        throw new Error(`Missing template "${rule.source}" for profile "${manifest.name}"`);
+        throw new Error(`Missing template "${rule.source}" for profile "${profileName}"`);
       }
-      const resolved = { ...rule, profile: manifest.name, sourcePath };
-      const key = `${rule.target}|${rule.strategy}|${rule.marker ?? manifest.name}|${sourcePath}`;
+      const resolved = { ...rule, profile: profileName, sourcePath };
+      const key = `${rule.target}|${rule.strategy}|${rule.marker ?? profileName}|${sourcePath}`;
       if (!seen.has(key)) {
         seen.add(key);
         rules.push(resolved);
       }
+    }
+  };
+
+  for (const { manifest, dir } of layers) {
+    if (manifest.description) description = manifest.description;
+    if (manifest.harnesses) harnesses = manifest.harnesses;
+    pushRules(manifest.name, dir, manifest.files);
+    if (selectedStack) {
+      const overlay = loadStackOverlay(dir, selectedStack, manifest.name);
+      if (overlay) pushRules(manifest.name, path.join(dir, 'stacks', selectedStack), overlay.files);
     }
   }
 
@@ -126,5 +199,8 @@ export function resolveProfile(name: string): ResolvedProfile {
     rules,
     chain: layers.map((layer) => layer.manifest.name),
     userDefined: leaf.userDefined,
+    stacks: stackSpecs,
+    stack: selectedStack,
+    defaultStack: stackSpecs.length > 0 ? (stackSpecs.find((s) => s.default) ?? stackSpecs[0]).name : undefined,
   };
 }

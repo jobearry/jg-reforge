@@ -67,6 +67,7 @@ describe('plan/apply engine', () => {
   it('composes web on top of base via managed blocks', () => {
     applyPlan(buildPlan({ cwd: tmp, profile: 'base', harnesses: ['zed', 'opencode'] }));
     const webPlan = buildPlan({ cwd: tmp, profile: 'web', harnesses: ['zed', 'opencode'] });
+    expect(webPlan.stack).toBe('angular');
     expect(applyPlan(webPlan).rolledBack).toBe(false);
 
     const agents = fs.readFileSync(path.join(tmp, 'AGENTS.md'), 'utf8');
@@ -121,5 +122,97 @@ describe('plan/apply engine', () => {
     expect(gitignore).toContain('# jg-reforge:begin:base');
     expect(gitignore).toContain('# jg-reforge:end:base');
     expect(gitignore).toContain('node_modules/');
+  });
+});
+
+describe('frontend stacks', () => {
+  it('declares angular (default) and vanilla stacks on web', () => {
+    const web = resolveProfile('web');
+    expect(web.stacks.map((s) => s.name)).toEqual(['angular', 'vanilla']);
+    expect(web.defaultStack).toBe('angular');
+    expect(web.stack).toBe('angular');
+    expect(resolveProfile('web', { stack: 'vanilla' }).stack).toBe('vanilla');
+    expect(resolveProfile('base').stack).toBeUndefined();
+  });
+
+  it('applies the Angular + Tailwind CSS stack by default and is idempotent', () => {
+    const plan = buildPlan({ cwd: tmp, profile: 'web', harnesses: ['zed', 'opencode'] });
+    expect(plan.stack).toBe('angular');
+    expect(applyPlan(plan).rolledBack).toBe(false);
+
+    const agents = fs.readFileSync(path.join(tmp, 'AGENTS.md'), 'utf8');
+    expect(agents).toContain('<!-- jg-reforge:begin:web-stack -->');
+    expect(agents).toContain('## Frontend stack: Angular + Tailwind CSS');
+    expect(agents).not.toContain('Frontend stack: Vanilla TypeScript');
+
+    const gitignore = fs.readFileSync(path.join(tmp, '.gitignore'), 'utf8');
+    expect(gitignore).toContain('# jg-reforge:begin:web-stack');
+    expect(gitignore).toContain('.angular/');
+
+    expect(fs.existsSync(path.join(tmp, '.opencode', 'commands', 'angular-feature.md'))).toBe(true);
+    expect(fs.existsSync(path.join(tmp, '.opencode', 'skills', 'angular-tailwind', 'SKILL.md'))).toBe(true);
+    expect(fs.existsSync(path.join(tmp, '.opencode', 'commands', 'vanilla-module.md'))).toBe(false);
+
+    const second = buildPlan({ cwd: tmp, profile: 'web', harnesses: ['zed', 'opencode'] });
+    expect(second.actions.every((a) => a.status === 'unchanged')).toBe(true);
+  });
+
+  it('applies the Vanilla TypeScript stack when requested', () => {
+    const plan = buildPlan({ cwd: tmp, profile: 'web', stack: 'vanilla', harnesses: ['zed', 'opencode'] });
+    expect(plan.stack).toBe('vanilla');
+    expect(plan.variables.stack).toBe('vanilla');
+    expect(applyPlan(plan).rolledBack).toBe(false);
+
+    const agents = fs.readFileSync(path.join(tmp, 'AGENTS.md'), 'utf8');
+    expect(agents).toContain('## Frontend stack: Vanilla TypeScript');
+    expect(agents).toContain('Always write TypeScript');
+    expect(agents).not.toContain('Frontend stack: Angular');
+
+    const gitignore = fs.readFileSync(path.join(tmp, '.gitignore'), 'utf8');
+    expect(gitignore).toContain('*.tsbuildinfo');
+    expect(gitignore).not.toContain('.angular/');
+
+    expect(fs.existsSync(path.join(tmp, '.opencode', 'commands', 'vanilla-module.md'))).toBe(true);
+    expect(fs.existsSync(path.join(tmp, '.opencode', 'skills', 'vanilla-typescript', 'SKILL.md'))).toBe(true);
+    expect(fs.existsSync(path.join(tmp, '.opencode', 'commands', 'angular-feature.md'))).toBe(false);
+
+    const second = buildPlan({ cwd: tmp, profile: 'web', stack: 'vanilla', harnesses: ['zed', 'opencode'] });
+    expect(second.actions.every((a) => a.status === 'unchanged')).toBe(true);
+  });
+
+  it('replaces the stack managed block when switching stacks', () => {
+    applyPlan(buildPlan({ cwd: tmp, profile: 'web', stack: 'angular', harnesses: ['zed', 'opencode'] }));
+    applyPlan(buildPlan({ cwd: tmp, profile: 'web', stack: 'vanilla', harnesses: ['zed', 'opencode'] }));
+
+    const agents = fs.readFileSync(path.join(tmp, 'AGENTS.md'), 'utf8');
+    expect(agents.split('<!-- jg-reforge:begin:web-stack -->').length - 1).toBe(1);
+    expect(agents).toContain('Frontend stack: Vanilla TypeScript');
+    expect(agents).not.toContain('Frontend stack: Angular');
+    expect(agents).toContain('Web profile conventions');
+
+    const gitignore = fs.readFileSync(path.join(tmp, '.gitignore'), 'utf8');
+    expect(gitignore).toContain('*.tsbuildinfo');
+    expect(gitignore).not.toContain('.angular/');
+  });
+
+  it('inherits stacks on desktop/mobile and filters stack files by harness', () => {
+    const desktop = buildPlan({ cwd: tmp, profile: 'desktop', stack: 'vanilla', harnesses: ['zed'] });
+    expect(desktop.stack).toBe('vanilla');
+    expect(desktop.actions.some((a) => a.target === '.opencode/commands/vanilla-module.md')).toBe(false);
+    expect(desktop.actions.some((a) => a.target === '.opencode/commands/angular-feature.md')).toBe(false);
+    expect(desktop.actions.some((a) => a.target === '.zed/settings.json')).toBe(true);
+    expect(applyPlan(desktop).rolledBack).toBe(false);
+    const agents = fs.readFileSync(path.join(tmp, 'AGENTS.md'), 'utf8');
+    expect(agents).toContain('Frontend stack: Vanilla TypeScript');
+    expect(agents).toContain('<!-- jg-reforge:begin:desktop -->');
+  });
+
+  it('rejects unknown stacks and stacks on profiles without stacks', () => {
+    expect(() => buildPlan({ cwd: tmp, profile: 'web', stack: 'react', harnesses: ['zed'] })).toThrow(
+      /Unknown stack "react" for profile "web".*angular, vanilla/,
+    );
+    expect(() => buildPlan({ cwd: tmp, profile: 'base', stack: 'angular', harnesses: ['zed'] })).toThrow(
+      /Profile "base" does not support --stack/,
+    );
   });
 });

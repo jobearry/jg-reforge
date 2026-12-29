@@ -7,6 +7,7 @@ import type { Action, ApplySummary, Harness, Plan } from './types.js';
 export interface BuildOptions {
   cwd: string;
   profile: string;
+  stack?: string;
   harnesses: Harness[];
   variables?: Record<string, string>;
   force?: boolean;
@@ -30,12 +31,13 @@ function readIfExists(filePath: string): string | undefined {
 /** Resolve templates and compute the exact set of file actions, without writing anything. */
 export function buildPlan(options: BuildOptions): Plan {
   const { cwd, profile, harnesses, force = false } = options;
+  const resolved = resolveProfile(profile, { stack: options.stack });
   const variables = {
     projectName: path.basename(path.resolve(cwd)),
     profile,
+    ...(resolved.stack ? { stack: resolved.stack } : {}),
     ...options.variables,
   };
-  const resolved = resolveProfile(profile);
   const rules = resolved.rules.filter((rule) => !rule.harness || harnesses.includes(rule.harness));
 
   // Multiple layers can touch the same target in order (e.g. base creates AGENTS.md,
@@ -94,7 +96,7 @@ export function buildPlan(options: BuildOptions): Plan {
     return action;
   });
 
-  return { cwd, profile, harnesses, actions, variables };
+  return { cwd, profile, stack: resolved.stack, harnesses, actions, variables };
 }
 
 export function emptySummary(): ApplySummary {

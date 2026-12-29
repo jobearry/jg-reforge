@@ -1,0 +1,29 @@
+{
+  "name": "vanilla",
+  "files": [
+    {
+      "source": "files/AGENTS-vanilla.md",
+      "target": "AGENTS.md",
+      "strategy": "append-markers",
+      "marker": "web-stack"
+    },
+    {
+      "source": "files/gitignore-vanilla.txt",
+      "target": ".gitignore",
+      "strategy": "append-markers",
+      "marker": "web-stack"
+    },
+    {
+      "source": "files/commands/vanilla-module.md",
+      "target": ".opencode/commands/vanilla-module.md",
+      "strategy": "create-only",
+      "harness": "opencode"
+    },
+    {
+      "source": "files/skills/vanilla-typescript/SKILL.md",
+      "target": ".opencode/skills/vanilla-typescript/SKILL.md",
+      "strategy": "create-only",
+      "harness": "opencode"
+    }
+  ]
+}

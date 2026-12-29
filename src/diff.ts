@@ -53,7 +53,8 @@ export function formatAction(action: Action): string {
 }
 
 export function formatPlan(plan: Plan): string {
-  const header = paint(1, `Plan: profile ${plan.profile} → ${plan.harnesses.join(' + ')} in ${plan.cwd}`);
+  const stackPart = plan.stack ? ` [stack: ${plan.stack}]` : '';
+  const header = paint(1, `Plan: profile ${plan.profile}${stackPart} → ${plan.harnesses.join(' + ')} in ${plan.cwd}`);
   const body = plan.actions.map(formatAction).join('\n');
   return `${header}\n\n${body || '  (no files)'}\n`;
 }

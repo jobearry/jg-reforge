@@ -74,4 +74,63 @@ describe('custom user profiles', () => {
     writeCustomProfile('loop-b', '{ "extends": ["loop-a"], "files": [] }', {});
     expect(() => resolveProfile('loop-a')).toThrow(/Cyclic profile inheritance/);
   });
+
+  it('supports custom profile stacks and overlays', () => {
+    writeCustomProfile(
+      'hybrid',
+      `{
+        "name": "hybrid",
+        "description": "Custom stack profile",
+        "extends": ["base"],
+        "stacks": [
+          { "name": "alpha", "label": "Alpha stack", "default": true },
+          { "name": "beta", "label": "Beta stack" }
+        ],
+        "files": [
+          { "source": "files/AGENTS.md", "target": "AGENTS.md", "strategy": "append-markers" }
+        ]
+      }`,
+      {
+        'files/AGENTS.md': '## Hybrid base\n',
+        'stacks/alpha/profile.jsonc': `{
+          "files": [
+            { "source": "files/alpha.md", "target": "AGENTS.md", "strategy": "append-markers", "marker": "hybrid-stack" },
+            { "source": "files/cmd.md", "target": ".opencode/commands/alpha.md", "strategy": "create-only", "harness": "opencode" }
+          ]
+        }`,
+        'stacks/alpha/files/alpha.md': 'Stack {{stack}} alpha\n',
+        'stacks/alpha/files/cmd.md': 'alpha command\n',
+        'stacks/beta/profile.jsonc': `{
+          "files": [
+            { "source": "files/beta.md", "target": "AGENTS.md", "strategy": "append-markers", "marker": "hybrid-stack" }
+          ]
+        }`,
+        'stacks/beta/files/beta.md': 'Stack beta\n',
+      },
+    );
+
+    const alphaPlan = buildPlan({ cwd: tmp, profile: 'hybrid', harnesses: ['opencode'] });
+    expect(alphaPlan.stack).toBe('alpha');
+    expect(applyPlan(alphaPlan).rolledBack).toBe(false);
+    expect(fs.readFileSync(path.join(tmp, 'AGENTS.md'), 'utf8')).toContain('Stack alpha alpha');
+    expect(fs.existsSync(path.join(tmp, '.opencode', 'commands', 'alpha.md'))).toBe(true);
+
+    const betaPlan = buildPlan({ cwd: tmp, profile: 'hybrid', stack: 'beta', harnesses: ['opencode'] });
+    applyPlan(betaPlan);
+    const agents = fs.readFileSync(path.join(tmp, 'AGENTS.md'), 'utf8');
+    expect(agents).toContain('Stack beta');
+    expect(agents).not.toContain('Stack alpha');
+  });
+
+  it('allows a child profile to opt out of inherited stacks with stacks: []', () => {
+    writeCustomProfile(
+      'no-stacks',
+      '{ "name": "no-stacks", "extends": ["web"], "stacks": [], "files": [] }',
+      {},
+    );
+    const resolved = resolveProfile('no-stacks');
+    expect(resolved.stacks).toEqual([]);
+    expect(resolved.stack).toBeUndefined();
+    expect(() => resolveProfile('no-stacks', { stack: 'angular' })).toThrow(/does not support --stack/);
+  });
 });

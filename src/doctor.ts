@@ -36,6 +36,7 @@ interface StateInfo {
   results: CheckResult[];
   profile?: ResolvedProfile;
   harnesses?: Harness[];
+  stack?: string;
   version?: unknown;
 }
 
@@ -57,10 +58,19 @@ function checkState(cwd: string): StateInfo {
     return { results };
   }
 
-  const state = value as { profile?: unknown; harnesses?: unknown; version?: unknown };
+  const state = value as { profile?: unknown; stack?: unknown; harnesses?: unknown; version?: unknown };
   if (typeof state.profile !== 'string' || !state.profile) {
     results.push({ level: 'error', message: `state: ${STATE_FILE} is missing a "profile" field` });
     return { results };
+  }
+
+  let stack: string | undefined;
+  if (state.stack !== undefined) {
+    if (typeof state.stack !== 'string' || !state.stack) {
+      results.push({ level: 'error', message: `state: invalid "stack" in ${STATE_FILE}` });
+      return { results };
+    }
+    stack = state.stack;
   }
 
   let harnesses: Harness[] | undefined;
@@ -89,7 +99,7 @@ function checkState(cwd: string): StateInfo {
 
   let resolved: ResolvedProfile;
   try {
-    resolved = resolveProfile(state.profile);
+    resolved = resolveProfile(state.profile, { stack });
   } catch (err) {
     results.push({ level: 'error', message: `profile "${state.profile}": ${(err as Error).message}` });
     return { results, harnesses };
@@ -97,9 +107,9 @@ function checkState(cwd: string): StateInfo {
 
   results.push({
     level: 'ok',
-    message: `state: profile ${state.profile}, harnesses ${(harnesses ?? [...HARNESSES]).join(', ')}`,
+    message: `state: profile ${state.profile}${resolved.stack ? ` (stack ${resolved.stack})` : ''}, harnesses ${(harnesses ?? [...HARNESSES]).join(', ')}`,
   });
-  return { results, profile: resolved, harnesses, version: state.version };
+  return { results, profile: resolved, harnesses, stack: resolved.stack, version: state.version };
 }
 
 function checkProfileFiles(cwd: string, profile: ResolvedProfile, harnesses: Harness[]): CheckResult[] {
@@ -182,6 +192,33 @@ function checkPackageScripts(cwd: string): CheckResult[] {
     : [{ level: 'ok', message: `package.json: ${RECOMMENDED_SCRIPTS.join(', ')} scripts present` }];
 }
 
+function checkStackDependencies(cwd: string, stack?: string): CheckResult[] {
+  if (stack !== 'angular' && stack !== 'vanilla') return [];
+  const expected = stack === 'angular' ? ['@angular/core', 'tailwindcss'] : ['typescript'];
+  const label = `stack (${stack})`;
+  const pkgPath = path.join(cwd, 'package.json');
+  if (!fs.existsSync(pkgPath)) {
+    return [{ level: 'warn', message: `${label}: package.json not found yet (expected ${expected.join(', ')})` }];
+  }
+
+  const { value, error } = parseJsonc(fs.readFileSync(pkgPath, 'utf8'));
+  if (error || !value || typeof value !== 'object' || Array.isArray(value)) return [];
+
+  const pkg = value as Record<string, unknown>;
+  const deps = new Set<string>();
+  for (const key of ['dependencies', 'devDependencies']) {
+    const section = pkg[key];
+    if (section && typeof section === 'object' && !Array.isArray(section)) {
+      for (const name of Object.keys(section)) deps.add(name);
+    }
+  }
+
+  const missing = expected.filter((name) => !deps.has(name));
+  return missing.length > 0
+    ? [{ level: 'warn', message: `${label}: missing package dependencies (${missing.join(', ')})` }]
+    : [{ level: 'ok', message: `${label}: ${expected.join(', ')} in package.json` }];
+}
+
 export function runDoctor(cwd: string, harnesses?: Harness[], homeDir = os.homedir()): CheckResult[] {
   const stateInfo = checkState(cwd);
   const results = [...stateInfo.results];
@@ -244,6 +281,7 @@ export function runDoctor(cwd: string, harnesses?: Harness[], homeDir = os.homed
   }
   results.push(...checkConsistency(cwd, stateInfo));
   results.push(...checkPackageScripts(cwd));
+  results.push(...checkStackDependencies(cwd, stateInfo.stack));
 
   return results;
 }

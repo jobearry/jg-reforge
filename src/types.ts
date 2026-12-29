@@ -21,11 +21,22 @@ export interface FileRule {
   marker?: string;
 }
 
+export interface StackSpec {
+  /** Slug used for --stack and stacks/<name>/ directories, e.g. "angular" or "vanilla". */
+  name: string;
+  /** Display label for interactive prompts (defaults to name). */
+  label?: string;
+  description?: string;
+  /** Default stack when --stack is omitted. */
+  default?: boolean;
+}
+
 export interface ProfileManifest {
   name: string;
   description: string;
   extends?: string[];
   harnesses?: Harness[];
+  stacks?: StackSpec[];
   files: FileRule[];
 }
 
@@ -56,6 +67,7 @@ export interface Action {
 export interface Plan {
   cwd: string;
   profile: string;
+  stack?: string;
   harnesses: Harness[];
   actions: Action[];
   variables: Record<string, string>;
