@@ -7,9 +7,18 @@ A practical guide to the CLI **as currently implemented**. `jg-reforge` generate
 From this checkout:
 
 ```sh
+npm install                        # install dependencies (runs prepare → build)
 npm run dev -- <args>              # run TypeScript source via tsx (no build needed)
 npm run build && npm start -- <args>   # compile to dist/ and run node dist/index.js
 npm run doctor                     # shorthand for `node dist/index.js doctor`
+```
+
+Checks for development in this repo:
+
+```sh
+npm run typecheck                  # tsc --noEmit
+npm test                           # vitest run
+npm run build                      # tsc → dist/
 ```
 
 ### Making `jg-reforge` available everywhere (no npm publishing)
@@ -31,6 +40,8 @@ jg-reforge doctor
 
 Because it's a symlink to this checkout, edits here take effect immediately (after `npm run build` if you changed source). To remove the global command later: `npm unlink -g jg-reforge` (run from outside the repo, or `cd` elsewhere first).
 
+> **Windows note:** `npm link` works on Windows too — npm creates `.cmd` / `.ps1` shims and a directory junction in your global npm prefix (no admin rights needed; ensure that prefix is on `PATH`). Run `npm link` in the environment you'll use: Windows PowerShell/CMD needs native Windows Node, while WSL `npm link` only applies inside WSL. If PowerShell blocks `jg-reforge.ps1` due to execution policy, run `jg-reforge.cmd` instead or allow local scripts once with `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
+
 Other ways to get the same binary without publishing:
 
 ```sh
@@ -47,17 +58,19 @@ npx -y github:jobearry/jg-reforge --profile web   # after pushing (runs `prepare
 | Command / flag | What it does |
 |---|---|
 | `jg-reforge --profile <name>` or `jg-reforge init --profile <name>` | **Default action:** build a plan, print a diff, and apply it |
-| `-p, --profile <name>` | Project profile (`base`, `desktop`, `mobile`, `web`, or a custom one). Required in non-interactive shells; prompted in a TTY |
-| `-s, --stack <name>` | Frontend stack for profiles that declare stacks (`web`/`desktop`/`mobile`: `angular` or `vanilla`). Prompted in a TTY; defaults to `angular` when non-interactive. Error on profiles without stacks |
-| `-w, --with <harnesses>` | Comma-separated targets: `zed`, `opencode`, or both (default: both) |
-| `-t, --target <dir>` | Operate on another directory instead of the current one (init/root, `update`, `doctor`). Relative paths resolve from your cwd; `{{projectName}}` becomes the target directory's basename |
-| `-n, --dry-run` | Print the plan/diff only; write nothing |
-| `-f, --force` | Turn conflicts into overwrites (see [Conflicts](#conflicts-and---force)) |
-| `-y, --yes` | Skip interactive confirmation prompts |
+| `-p, --profile <name>` | Project profile (`base`, `desktop`, `mobile`, `web`, or a custom one). Root/`init` only. Required in non-interactive shells; prompted in a TTY |
+| `-s, --stack <name>` | Frontend stack for profiles that declare stacks (`web`/`desktop`/`mobile`: `angular` or `vanilla`). Root/`init` and `profile show`. Prompted in a TTY on init; defaults to `angular` when non-interactive. Error on profiles without stacks |
+| `-w, --with <harnesses>` | Comma-separated harness targets: `zed`, `opencode`, or both (default: both). Root/`init` only (`update` reads harnesses from state; `doctor` uses `--harnesses`) |
+| `-t, --target <dir>` | Operate on another directory instead of the current one (root/`init`, `update`, `doctor`). Relative paths resolve from your cwd; `{{projectName}}` becomes the target directory's basename |
+| `-n, --dry-run` | Print the plan/diff only; write nothing. Root/`init` and `update` only |
+| `-f, --force` | Turn conflicts into overwrites (see [Conflicts](#conflicts-and---force)). Root/`init` and `update` only |
+| `-y, --yes` | Skip interactive confirmation prompts. Root/`init` only (not accepted by `update` or `doctor`) |
 | `jg-reforge profile list` | List available profiles, their inheritance chains, and `[user]` markers |
 | `jg-reforge profile show <name>` | Show a profile's layer chain, harnesses, stacks, and resolved file rules (supports `--stack <name>`) |
 | `jg-reforge update` | Re-apply the profile/harnesses recorded in `.jg-reforge.json` (supports `--target`, `--dry-run`, `--force`) |
 | `jg-reforge doctor` | Read-only health check (supports `--target`, `--harnesses <list>`) |
+
+`--profile` selects the **project type**, `--stack` selects a frontend stack within profiles that offer stacks, and `--with` selects which **harnesses** to configure (`zed`, `opencode`, both by default). Built-in profile manifests live in `profiles/<name>/profile.jsonc` in the package root.
 
 ## 3. Standard workflow
 
@@ -67,6 +80,7 @@ npx -y github:jobearry/jg-reforge --profile web   # after pushing (runs `prepare
 # 1. See what's available and what a profile will touch
 jg-reforge profile list
 jg-reforge profile show web
+jg-reforge profile show web --stack vanilla
 jg-reforge --profile web --dry-run
 
 # 2. Apply (interactive: prompts to confirm, and offers to overwrite conflicts)
@@ -92,6 +106,7 @@ jg-reforge doctor --target ../my-desktop-app
 ```sh
 jg-reforge --profile web --yes                  # uses default stack (angular)
 jg-reforge --profile web --stack vanilla --yes  # Vanilla TypeScript stack
+jg-reforge --profile web --stack angular --with zed,opencode --yes
 jg-reforge --profile web --stack angular --dry-run
 ```
 
@@ -114,10 +129,10 @@ mobile  →  extends web (inherits stacks); appends mobile AGENTS.md + .gitignor
 
 `web` (and `desktop`/`mobile`, which inherit its stacks) offers two stacks:
 
-| Stack | Focus | Extra files (besides shared `web` files) |
+| Stack | Conventions taught to the agent | Extra harness files (besides shared `web` files) |
 |---|---|---|
-| `angular` (default) | Angular + Tailwind CSS: standalone components, signals, `@if`/`@for`, typed forms, Tailwind utilities | `web-stack` blocks in `AGENTS.md` and `.gitignore` (`.angular/`); `/angular-feature` command; `angular-tailwind` skill |
-| `vanilla` | Vanilla TypeScript only (no UI framework), strict types, safe DOM APIs, small modules (typically Vite) | `web-stack` blocks in `AGENTS.md` and `.gitignore` (`*.tsbuildinfo`); `/vanilla-module` command; `vanilla-typescript` skill |
+| `angular` (default) | Angular + Tailwind CSS: standalone components/directives/pipes (no new NgModules), `ChangeDetectionStrategy.OnPush`, signals (`signal`, `computed`, `input`, `output`, `inject`), built-in `@if`/`@for`/`@switch` control flow, strict TS and `strictTemplates`, typed Reactive Forms, Tailwind utility classes and `@theme` tokens in `styles.css` | `web-stack` blocks in `AGENTS.md` and `.gitignore` (`.angular/`); `/angular-feature` command; `angular-tailwind` skill |
+| `vanilla` | Vanilla TypeScript only: `.ts` source exclusively (no `.js` source and no UI frameworks unless explicitly asked), strict types, ES modules with a single typed entry (typically Vite), small pure state/logic modules separated from DOM rendering, safe DOM APIs (`textContent` over untrusted `innerHTML`), listener/timer cleanup, semantic accessible HTML | `web-stack` blocks in `AGENTS.md` and `.gitignore` (`*.tsbuildinfo`); `/vanilla-module` command; `vanilla-typescript` skill |
 
 Stacks configure the **AI harness only**: they never run `ng new` / `npm create`, never create `package.json` or `angular.json`, and never install packages.
 
@@ -212,7 +227,7 @@ Then use it like any built-in profile: `jg-reforge --profile api --dry-run`.
 
 ### Adding stacks to a custom profile
 
-Declare `stacks` in `profile.jsonc` and put each stack's manifest at `stacks/<name>/profile.jsonc` next to the profile directory. Inside that overlay manifest, `files` rules' `source` paths are relative to `stacks/<name>/`:
+Declare `stacks` in `profile.jsonc` and put each stack's manifest at `stacks/<name>/profile.jsonc` inside that profile's directory. Inside that overlay manifest, `files` rules' `source` paths are relative to `stacks/<name>/`:
 
 ```jsonc
 // ~/.config/jg-reforge/profiles/my-web/profile.jsonc
@@ -242,11 +257,12 @@ Declare `stacks` in `profile.jsonc` and put each stack's manifest at `stacks/<na
 }
 ```
 
-Use the same `marker` across stacks that target `AGENTS.md` / `.gitignore` if you want switching stacks to replace (rather than accumulate) their blocks. Profiles extending a profile with stacks inherit them; `"stacks": []` opts out.
+- In `stacks`, `name` is the `--stack` slug and overlay folder name; `label` (defaults to `name`) and `description` are shown in the interactive picker (`description` as the hint). `default: true` marks the default stack (otherwise the first entry is used).
+- Use the same `marker` across stacks that target `AGENTS.md` / `.gitignore` if you want switching stacks to replace (rather than accumulate) their blocks. Profiles extending a profile with stacks inherit them; `"stacks": []` opts out. Passing `--stack` to a profile with no stacks is an error.
 
 ## 9. Limitations to keep in mind
 
 - Config-only: missing tools (e.g. `opencode` on PATH) are reported by `doctor`, never installed.
 - Global Zed/OpenCode configs are only inspected, never modified.
 - No automatic upstream template pull: `update` re-applies the templates bundled with the installed version of `jg-reforge` against the profile recorded in `.jg-reforge.json`.
-- `--target`, `--dry-run`, `--force`, and `--yes` apply to init/update/doctor as noted above; `profile list` and `profile show` always describe the profiles bundled with the CLI and your user profile directory.
+- Flags are scoped per command as listed in [Commands and flags](#2-commands-and-flags): `--profile`/`--with`/`--yes` are root/`init` only, `--dry-run`/`--force` apply to root/`init` and `update`, `--target` also works on `doctor` (which only takes `--target` and `--harnesses`). Passing any other flag fails with `unknown option`. `profile list` and `profile show` always describe the profiles bundled with the CLI and your user profile directory (`profile show` additionally accepts `--stack`).
